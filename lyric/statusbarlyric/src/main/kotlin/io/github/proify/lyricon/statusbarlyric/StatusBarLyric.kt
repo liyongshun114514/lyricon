@@ -14,7 +14,6 @@ import android.content.res.Configuration
 import android.os.Handler
 import android.util.Log
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -30,8 +29,6 @@ import io.github.proify.lyricon.lyric.style.LogoStyle
 import io.github.proify.lyricon.lyric.style.LyricStyle
 import io.github.proify.lyricon.lyric.view.LayoutTransitionX
 import io.github.proify.lyricon.lyric.view.LyricPlayerView
-import io.github.proify.lyricon.statusbarlyric.gesture.GestureType
-import io.github.proify.lyricon.statusbarlyric.gesture.LyricTouchController
 import io.github.proify.lyricon.statusbarlyric.logo.LyricLogoView
 
 /**
@@ -40,7 +37,7 @@ import io.github.proify.lyricon.statusbarlyric.logo.LyricLogoView
  * 只做编排，不实现细节：
  * - 布局：[LyricLogoView] + [LyricTextView] 的组装、容器宽高与 Logo 位置
  * - 状态：播放状态、歌词内容、休眠、禁用隐藏 -> 可见性判定
- * - 协作：手势识别委托给 [LyricTouchController]，超时隐藏委托给 [LyricTimeoutController]
+ * - 协作：超时隐藏委托给 [LyricTimeoutController]
  *
  * 线程约束：所有公开方法都必须在主线程调用（由宿主 `LyricViewController` 保证），
  * 内部计时统一使用主线程 [Handler]。
@@ -89,8 +86,6 @@ class StatusBarLyric(
 
     // --- 协作组件 ---
 
-    private val touchController = LyricTouchController(this)
-
     /** 主线程调度器，超时计时与延迟任务共用。 */
     private val mainHandler: Handler = Handler(context.mainLooper)
 
@@ -104,9 +99,6 @@ class StatusBarLyric(
     /** 当前状态栏配色；外部只能通过 [setStatusColor] / [updateStatusColor] 修改。 */
     var currentStatusColor: StatusColor = StatusColor()
         private set
-
-    /** 播放状态变化回调，供上层同步控制面板等 UI。 */
-    var onPlayingChanged: ((Boolean) -> Unit)? = null
 
     /**
      * 是否因上层禁用策略而隐藏歌词。
@@ -148,39 +140,11 @@ class StatusBarLyric(
             }
         }
 
-    // --- 手势转发（宿主直接读写这些属性，实现委托给控制器） ---
-
-    /**
-     * 是否启用手势识别。
-     *
-     * 关闭时回退到 [View] 默认触摸行为（此时可通过
-     * [setOnClickListener] 委托单击，保持旧版行为）。
-     */
-    var gestureEnabled: Boolean
-        get() = touchController.isGestureEnabled
-        set(value) {
-            touchController.isGestureEnabled = value
-        }
-
-    /** 是否启用震动反馈（手势识别成功时触发），由上层控制器按偏好配置。 */
-    var hapticEnabled: Boolean
-        get() = touchController.isHapticEnabled
-        set(value) {
-            touchController.isHapticEnabled = value
-        }
-
-    /** 手势回调，在主线程派发，仅 [gestureEnabled] 为 true 时触发。 */
-    var gestureListener: ((GestureType) -> Unit)?
-        get() = touchController.gestureListener
-        set(value) {
-            touchController.gestureListener = value
-        }
-
     // --- 运行时状态 ---
 
     private var currentStyle: LyricStyle = initialStyle
     private var isPlaying: Boolean = false
-    private var isOplusCapsuleShowing: Boolean = false
+    private var capsuleWidthPx: Int? = null
 
     /**
      * 上一次已应用的播放状态。
@@ -394,7 +358,6 @@ class StatusBarLyric(
 
         lastAppliedPlaying = playing
         isPlaying = playing
-        onPlayingChanged?.invoke(playing)
 
         if (!playing) {
             // 暂停只冻结进度与动画，保留当前行；显式清空走 setSong(null) 的 reset。
@@ -442,31 +405,19 @@ class StatusBarLyric(
         textView.updateDisplayTranslation(displayTranslation, displayRoma)
     }
 
-    /**
-     * 设置 ColorOS 灵动胶囊的显示状态。
-     *
-     * 胶囊会占用状态栏空间，因此需要同时收窄容器宽度并隐藏 Logo。
-     */
-    fun setOplusCapsuleVisibility(visible: Boolean) {
-        isOplusCapsuleShowing = visible
-        startStyleTransition()
+    /** Apply the width computed from Fluid Cloud geometry without restarting lyric animations. */
+    fun setOplusCapsuleLayout(showing: Boolean, widthPx: Int?) {
+        val targetWidth = if (showing) widthPx else null
+        if (logoView.isOplusCapsuleShowing != showing) logoView.isOplusCapsuleShowing = showing
+        if (capsuleWidthPx == targetWidth) return
+        capsuleWidthPx = targetWidth
         applyContainerWidth(currentStyle)
-        logoView.isOplusCapsuleShowing = visible
-    }
-
-    // --- 触摸事件 ---
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        // 手势关闭：不消费任何触摸事件，避免拦截状态栏下拉/边缘手势
-        if (!touchController.isGestureEnabled) return false
-        return touchController.onTouchEvent(event)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         // 释放计时任务与动画：detach 后不应再回调修改可见性，也不应持有已移除的 View
         timeoutController.release()
-        touchController.cancelRunningAnimation()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
@@ -527,17 +478,17 @@ class StatusBarLyric(
         )
     }
 
-    /** 仅更新容器宽度，用于横竖屏与胶囊模式切换。 */
+    /** Re-measure only when the effective width changes. */
     private fun applyContainerWidth(style: LyricStyle) {
         val width = resolveContainerWidth(style.basicStyle)
-        requireLayoutParams().width = width
+        val params = requireLayoutParams()
+        if (params.width == width) return
+        params.width = width
         requestLayout()
-        Log.d(TAG, "applyContainerWidth: $width")
     }
 
-    /** 计算容器宽度：横竖屏与 ColorOS 胶囊模式各自有独立配置。 */
     private fun resolveContainerWidth(basicStyle: BasicStyle): Int =
-        basicStyle.getAutoWidth(isLandscape(), isOplusCapsuleShowing).dp
+        capsuleWidthPx ?: basicStyle.getWidth(isLandscape()).dp
 
     /** 让文本占据剩余宽度，Logo 保持自身尺寸。 */
     private fun applyTextWeight() {
@@ -548,12 +499,14 @@ class StatusBarLyric(
         textView.layoutParams = lp
     }
 
-    /** 取得或补齐本视图的 [LayoutParams]。 */
-    private fun requireLayoutParams(): LayoutParams {
-        val lp = layoutParams as? LayoutParams
-            ?: LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
-        if (layoutParams == null) layoutParams = lp
-        return lp
+    /** Use the actual host layout params (on ColorOS the clock may be in a FrameLayout). */
+    private fun requireLayoutParams(): ViewGroup.MarginLayoutParams {
+        val params = layoutParams
+        if (params is ViewGroup.MarginLayoutParams) return params
+        return (params?.let { ViewGroup.MarginLayoutParams(it) }
+            ?: LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)).also {
+            layoutParams = it
+        }
     }
 
     /** 当前是否处于横屏。 */

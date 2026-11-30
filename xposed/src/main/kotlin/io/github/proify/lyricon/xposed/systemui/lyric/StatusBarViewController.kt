@@ -8,10 +8,14 @@ package io.github.proify.lyricon.xposed.systemui.lyric
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.toColorInt
 import androidx.core.view.doOnAttach
@@ -21,7 +25,6 @@ import io.github.proify.common.android.extensions.dp
 import io.github.proify.common.android.extensions.isLandScape
 import io.github.proify.common.android.extensions.setColorAlpha
 import io.github.proify.common.android.extensions.toBitmap
-import io.github.proify.lyricon.app.bridge.AppBridge.LyricGesturePrefs
 import io.github.proify.lyricon.colorextractor.palette.ColorExtractor
 import io.github.proify.lyricon.colorextractor.palette.ColorPaletteResult
 import io.github.proify.lyricon.common.util.ResourceMapper
@@ -29,13 +32,11 @@ import io.github.proify.lyricon.common.util.ScreenStateMonitor
 import io.github.proify.lyricon.lyric.style.BasicStyle
 import io.github.proify.lyricon.lyric.style.LyricStyle
 import io.github.proify.lyricon.statusbarlyric.StatusBarLyric
-import io.github.proify.lyricon.statusbarlyric.gesture.GestureType
 import io.github.proify.lyricon.xposed.logger.YLog
 import io.github.proify.lyricon.xposed.systemui.hook.ClockViewFinder
-import io.github.proify.lyricon.xposed.systemui.hook.OplusCapsuleHooker
+import io.github.proify.lyricon.xposed.systemui.hook.OplusCapsuleGeometry
 import io.github.proify.lyricon.xposed.systemui.hook.StatusBarColorMonitor
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricViewController.isPlaying
-import io.github.proify.lyricon.xposed.systemui.lyric.control.LyricControlPopup
 import io.github.proify.lyricon.xposed.systemui.util.OnColorChangeListener
 import io.github.proify.lyricon.xposed.systemui.util.ViewVisibilityController
 import java.io.File
@@ -55,13 +56,6 @@ class StatusBarViewController(
     val context: Context = statusBarView.context.applicationContext
     val visibilityController: ViewVisibilityController = ViewVisibilityController(statusBarView)
     val lyricView: StatusBarLyric by lazy { createLyricView(currentLyricStyle) }
-
-    // --- 手势控制状态 (随偏好热更新) ---
-    private var gestureEnabled: Boolean = LyricGesturePrefs.DEFAULT_ENABLED
-    private var swipeLeftAction: Int = LyricGesturePrefs.DEFAULT_SWIPE_LEFT
-    private var swipeRightAction: Int = LyricGesturePrefs.DEFAULT_SWIPE_RIGHT
-    private var tapAction: Int = LyricGesturePrefs.DEFAULT_TAP
-    private var longPressAction: Int = LyricGesturePrefs.DEFAULT_LONG_PRESS
 
     private var lastAnchor = ""
     private var lastInsertionOrder = -1
@@ -95,11 +89,7 @@ class StatusBarViewController(
         statusBarView.viewTreeObserver.addOnGlobalLayoutListener(onGlobalLayoutListener)
         lyricView.addOnAttachStateChangeListener(lyricAttachListener)
         ScreenStateMonitor.addListener(this)
-        lyricView.onPlayingChanged = { _ -> }
-
-        // 手势控制:读取偏好并绑定回调,手势动作可配置
-        refreshGestureConfig()
-        lyricView.gestureListener = { gesture -> onLyricGesture(gesture) }
+        startObservingCapsule()
 
         StatusBarColorMonitor.bindStatusBar(statusBarView)
         colorMonitorView = getClockView()
@@ -115,10 +105,7 @@ class StatusBarViewController(
         statusBarView.viewTreeObserver.removeOnGlobalLayoutListener(onGlobalLayoutListener)
         lyricView.removeOnAttachStateChangeListener(lyricAttachListener)
         ScreenStateMonitor.removeListener(this)
-        lyricView.onPlayingChanged = null
-        lyricView.gestureListener = null
-        lyricView.setOnClickListener(null)
-        LyricControlPopup.dismissIfOwnedBy(lyricView)
+        stopObservingCapsule()
         StatusBarColorMonitor.removeListener(colorChangeListener)
         colorMonitorView?.let { StatusBarColorMonitor.unbindClockView(it) }
         colorMonitorView = null
@@ -185,6 +172,7 @@ class StatusBarViewController(
     fun updateLyricStyle(lyricStyle: LyricStyle) {
         this.currentLyricStyle = lyricStyle
         val basicStyle = lyricStyle.basicStyle
+        capsuleGapDp = basicStyle.colorOsCapsuleGap
 
         val needUpdateLocation = lastAnchor != basicStyle.anchor
                 || lastInsertionOrder != basicStyle.insertionOrder
@@ -198,7 +186,6 @@ class StatusBarViewController(
             updateLocation(basicStyle)
         }
         lyricView.updateStyle(lyricStyle)
-        refreshGestureConfig()
 
         systemStatusBarColor?.let { updateStatusColor(it) }
     }
@@ -242,14 +229,10 @@ class StatusBarViewController(
 
         val anchorIndex = anchorParent.indexOfChild(anchorView)
 
-        val lp = lyricView.layoutParams ?: run {
-            val width = baseStyle.getAutoWidth(
-                context.isLandScape(),
-                isOplusCapsuleShowing = OplusCapsuleHooker.isShowing
-            ).dp
-
-            ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
+        val lp = lyricView.layoutParams ?: ViewGroup.LayoutParams(
+            baseStyle.getWidth(statusBarView.context.isLandScape()).dp,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
 
         // 执行插入：在前或在后
         val targetIndex =
@@ -310,63 +293,6 @@ class StatusBarViewController(
     private fun createLyricView(style: LyricStyle) =
         StatusBarLyric(context, style, getClockView() as? TextView)
 
-    // --- 手势控制 ---
-
-    /**
-     * 从偏好刷新手势配置,并同步视图的手势开关与点击行为。
-     *
-     * 手势关闭时保留旧版"单击打开控制面板"的行为(通过点击监听器委托)。
-     */
-    private fun refreshGestureConfig() {
-        gestureEnabled = LyricPrefs.gestureEnabled
-        swipeLeftAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_SWIPE_LEFT,
-            LyricGesturePrefs.DEFAULT_SWIPE_LEFT
-        )
-        swipeRightAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_SWIPE_RIGHT,
-            LyricGesturePrefs.DEFAULT_SWIPE_RIGHT
-        )
-        tapAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_TAP,
-            LyricGesturePrefs.DEFAULT_TAP
-        )
-        longPressAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_LONG_PRESS,
-            LyricGesturePrefs.DEFAULT_LONG_PRESS
-        )
-
-        lyricView.gestureEnabled = gestureEnabled
-        lyricView.hapticEnabled = LyricPrefs.gestureHapticEnabled
-
-        // 控制面板统一由手势动作管理（默认单击 = ACTION_OPEN_CONTROL），
-        // 不再回退到 View 的点击监听器。
-        lyricView.setOnClickListener(null)
-    }
-
-    /**
-     * 手势回调入口:根据当前配置将手势映射为动作并执行
-     */
-    private fun onLyricGesture(gesture: GestureType) {
-        if (!gestureEnabled) return
-
-        val action = when (gesture) {
-            GestureType.SWIPE_LEFT -> swipeLeftAction
-            GestureType.SWIPE_RIGHT -> swipeRightAction
-            GestureType.TAP -> tapAction
-            GestureType.LONG_PRESS -> longPressAction
-        }
-
-        when (action) {
-            LyricGesturePrefs.ACTION_NONE -> Unit
-            LyricGesturePrefs.ACTION_TOGGLE_PLAY -> PlaybackControl.togglePlay()
-            LyricGesturePrefs.ACTION_PREVIOUS -> PlaybackControl.previous()
-            LyricGesturePrefs.ACTION_NEXT -> PlaybackControl.next()
-            LyricGesturePrefs.ACTION_OPEN_CONTROL -> LyricControlPopup.show(lyricView)
-            else -> YLog.warning(TAG, "Unknown gesture action: $action")
-        }
-    }
-
     fun highlightView(idName: String?) {
         YLog.info(TAG, "Highlighting view id:$idName")
 
@@ -399,9 +325,93 @@ class StatusBarViewController(
         }
     }
 
+    private var capsuleGapDp = currentLyricStyle.basicStyle.colorOsCapsuleGap
+    private val capsuleGeometry by lazy { OplusCapsuleGeometry.forStatusBar(statusBarView) }
+    private val capsuleBounds = RectF()
+    private val lyricBounds = RectF()
+    private val barBounds = RectF()
+    private var capsuleObserver: ViewTreeObserver? = null
+    private val capsulePreDraw = ViewTreeObserver.OnPreDrawListener {
+        updateColorOsCapsuleLayout()
+        true
+    }
+
+    private fun startObservingCapsule() {
+        if (!statusBarView.isAttachedToWindow || capsuleGeometry == null || capsuleObserver != null) return
+        capsuleObserver = statusBarView.viewTreeObserver.also { it.addOnPreDrawListener(capsulePreDraw) }
+    }
+
+    private fun stopObservingCapsule() {
+        capsuleObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(capsulePreDraw)
+        capsuleObserver = null
+    }
+
+    fun updateColorOsCapsuleGap(gapDp: Float) {
+        if (capsuleGapDp == gapDp) return
+        capsuleGapDp = gapDp
+        // Schedule a draw even when the song/capsule is static; pre-draw uses the latest gap.
+        if (capsuleGeometry != null) statusBarView.postInvalidateOnAnimation()
+    }
+
+    /** Status bar draws during capsule layout changes and drawable-only animations. */
+    private fun updateColorOsCapsuleLayout() {
+        val geometry = capsuleGeometry ?: return
+        if (!statusBarView.isAttachedToWindow) return
+        val parent = lyricView.parent as? ViewGroup ?: return
+        if (!geometry.readInto(capsuleBounds)) {
+            lyricView.setOplusCapsuleLayout(false, null)
+            return
+        }
+        if (!lyricView.isLaidOut || !lyricView.isVisible) {
+            lyricView.setOplusCapsuleLayout(true, null)
+            return
+        }
+        barBounds.set(
+            statusBarView.paddingLeft.toFloat(), 0f,
+            (statusBarView.width - statusBarView.paddingRight).toFloat(), statusBarView.height.toFloat()
+        )
+        geometry.mapToWindow(statusBarView, barBounds)
+        if (barBounds.isEmpty) return
+        lyricBounds.set(0f, 0f, lyricView.width.toFloat(), lyricView.height.toFloat())
+        geometry.mapToWindow(lyricView, lyricBounds)
+
+        val gravity = when (parent) {
+            is LinearLayout -> parent.gravity
+            is FrameLayout -> (lyricView.layoutParams as? FrameLayout.LayoutParams)?.gravity
+                ?.takeIf { it >= 0 } ?: Gravity.START
+            else -> Gravity.START
+        }
+        val alignment = Gravity.getAbsoluteGravity(gravity, parent.layoutDirection) and
+                Gravity.HORIZONTAL_GRAVITY_MASK
+        val basic = currentLyricStyle.basicStyle
+        val gapPx = BasicStyle.normalizeColorOsCapsuleGap(capsuleGapDp) *
+                statusBarView.resources.displayMetrics.density
+        val normalWidth = basic.getWidth(statusBarView.context.isLandScape()).dp
+        val width = lyricWidthBesideCapsule(
+            fixedEdge = when (alignment) {
+                Gravity.RIGHT -> lyricBounds.right
+                Gravity.CENTER_HORIZONTAL -> lyricBounds.centerX()
+                else -> lyricBounds.left
+            },
+            alignment = when (alignment) {
+                Gravity.RIGHT -> LyricHorizontalAnchor.RIGHT
+                Gravity.CENTER_HORIZONTAL -> LyricHorizontalAnchor.CENTER
+                else -> LyricHorizontalAnchor.LEFT
+            },
+            capsuleLeft = capsuleBounds.left,
+            capsuleRight = capsuleBounds.right,
+            barLeft = barBounds.left,
+            barRight = barBounds.right,
+            gapPx = gapPx,
+            normalWidth = normalWidth,
+            screenPxPerLayoutPx = geometry.horizontalScale(lyricView)
+        )
+        lyricView.setOplusCapsuleLayout(true, width)
+    }
+
     private val statusBarAttachListener = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) {}
-        override fun onViewDetachedFromWindow(v: View) {}
+        override fun onViewAttachedToWindow(v: View) = startObservingCapsule()
+        override fun onViewDetachedFromWindow(v: View) = stopObservingCapsule()
     }
 
     override fun onScreenOn() {

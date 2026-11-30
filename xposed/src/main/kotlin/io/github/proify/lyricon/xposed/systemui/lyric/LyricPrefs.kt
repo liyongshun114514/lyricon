@@ -6,12 +6,10 @@
 
 package io.github.proify.lyricon.xposed.systemui.lyric
 
-import android.R.attr.name
 import android.content.SharedPreferences
-import android.os.Looper
 import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
 import io.github.proify.lyricon.app.bridge.AppBridge
-import io.github.proify.lyricon.app.bridge.AppBridge.LyricGesturePrefs
 import io.github.proify.lyricon.common.StateSharedPreferences
 import io.github.proify.lyricon.lyric.style.BasicStyle
 import io.github.proify.lyricon.lyric.style.LyricStyle
@@ -40,9 +38,19 @@ object LyricPrefs {
 
     /** 全局偏好变更监听器，触发时刷新歌词视图配置 */
     private val globalSharedPreferenceChangeListener: SharedPreferences.OnSharedPreferenceChangeListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            LyricViewController.applyConfigurationUpdate(getLyricStyle())
-            Log.i(TAG, "global prefs changed")
+        SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            StatusBarViewManager.runOnMainThread {
+                if (key == BasicStyle.KEY_COLOR_OS_CAPSULE_GAP) {
+                    val gap = BasicStyle.normalizeColorOsCapsuleGap(
+                        prefs.getFloat(key, BasicStyle.Defaults.COLOR_OS_CAPSULE_GAP)
+                    )
+                    // A slider can send several updates per second. Do not reprocess the song.
+                    StatusBarViewManager.forEach { it.updateColorOsCapsuleGap(gap) }
+                } else {
+                    LyricViewController.applyConfigurationUpdate(getLyricStyle())
+                    Log.i(TAG, "global prefs changed")
+                }
+            }
         }
 
     /* ---------------- base style ---------------- */
@@ -219,31 +227,6 @@ object LyricPrefs {
         )
     }
 
-    /* ---------------- gesture control ---------------- */
-
-    /** 是否启用状态栏歌词手势控制 */
-    val gestureEnabled: Boolean
-        get() = baseStylePrefs.getBoolean(
-            LyricGesturePrefs.KEY_ENABLED,
-            LyricGesturePrefs.DEFAULT_ENABLED
-        )
-
-    /** 是否启用震动反馈(手势识别时震动) */
-    val gestureHapticEnabled: Boolean
-        get() = baseStylePrefs.getBoolean(
-            LyricGesturePrefs.KEY_HAPTIC,
-            LyricGesturePrefs.DEFAULT_HAPTIC
-        )
-
-    /**
-     * 读取指定手势对应的动作 ID,不存在或内容异常时返回 [default]
-     *
-     * @param key [LyricGesturePrefs.KEY_SWIPE_LEFT] 等手势偏好键
-     * @param default 默认动作 ID
-     */
-    fun gestureAction(key: String, default: Int): Int =
-        baseStylePrefs.getInt(key, default)
-
     /* ---------------- helper classes ---------------- */
 
     /**
@@ -257,30 +240,21 @@ object LyricPrefs {
         private val orderPrefChangeListener: SharedPreferences.OnSharedPreferenceChangeListener
     ) : StateSharedPreferences {
 
-        /** 偏好是否已变更的标记 */
-        private var isChanged = false
+        /** Binder notifications and the UI may run on different threads. */
+        private val isChanged = AtomicBoolean()
+        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+            isChanged.set(true)
+            orderPrefChangeListener.onSharedPreferenceChanged(p, key)
+        }
 
         init {
-            prefs.registerOnSharedPreferenceChangeListener { p, key ->
-                Log.i(
-                    TAG,
-                    "prefs changed: $name, key=$key, ${Thread.currentThread()},${Looper.myLooper()}"
-                )
-                isChanged = true
-                orderPrefChangeListener.onSharedPreferenceChanged(p, key)
-                Log.i(TAG, "called listener $orderPrefChangeListener")
-            }
+            // Keep it strongly reachable even when the preference implementation stores weak refs.
+            prefs.registerOnSharedPreferenceChangeListener(listener)
         }
 
-        override fun hasChanged(): Boolean = isChanged
+        override fun hasChanged(): Boolean = isChanged.get()
 
-        override fun reload(): Boolean {
-            if (isChanged) {
-                isChanged = false
-                return true
-            }
-            return false
-        }
+        override fun reload(): Boolean = isChanged.getAndSet(false)
 
         override fun getAll(): Map<String, *> = prefs.all
         override fun getString(key: String?, defValue: String?): String? =

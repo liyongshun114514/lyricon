@@ -25,7 +25,6 @@ import io.github.proify.lyricon.xposed.ModuleEntry
 import io.github.proify.lyricon.xposed.hook.PackageHooker
 import io.github.proify.lyricon.xposed.logger.YLog
 import io.github.proify.lyricon.xposed.systemui.ai.translate.AiTranslator
-import io.github.proify.lyricon.xposed.systemui.hook.OplusCapsuleHooker
 import io.github.proify.lyricon.xposed.systemui.hook.StatusBarColorMonitor
 import io.github.proify.lyricon.xposed.systemui.hook.StatusBarDisableHooker
 import io.github.proify.lyricon.xposed.systemui.hook.StatusBarViewResolver
@@ -135,7 +134,6 @@ object SystemUIHooker : PackageHooker() {
         val context = appContext ?: return
 
         ScreenStateMonitor.initialize(context)
-        OplusCapsuleHooker.initialize(module, classLoader)
         NotificationCoverHelper.initialize()
         ViewVisibilityTracker.initialize(module, classLoader)
         initDataChannel()

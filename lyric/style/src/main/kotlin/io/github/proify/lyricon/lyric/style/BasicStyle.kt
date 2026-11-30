@@ -40,8 +40,7 @@ data class BasicStyle(
     private var width: Float = Defaults.WIDTH,
     private var widthInLand: Float = Defaults.WIDTH_LAND,
 
-    private var widthInColorOSCapsuleMode: Float = Defaults.WIDTH_IN_COLOROS_CAPSULE_MODE,
-    private var widthInColorOSCapsuleModeLand: Float = Defaults.WIDTH_IN_COLOROS_CAPSULE_MODE_LAND,
+    var colorOsCapsuleGap: Float = Defaults.COLOR_OS_CAPSULE_GAP,
 
     var margins: RectF = Defaults.MARGINS,
     var paddings: RectF = Defaults.PADDINGS,
@@ -61,17 +60,8 @@ data class BasicStyle(
 
     ) : AbstractStyle(), Parcelable {
 
-    fun getAutoWidth(isLand: Boolean, isOplusCapsuleShowing: Boolean): Float {
-        if (isOplusCapsuleShowing) return getWidthInColorOSCapsuleMode(isLand)
-        return getWidth(isLand)
-    }
-
     fun getWidth(isLand: Boolean): Float {
         return if (isLand) widthInLand else width
-    }
-
-    fun getWidthInColorOSCapsuleMode(isLand: Boolean): Float {
-        return if (isLand) widthInColorOSCapsuleModeLand else widthInColorOSCapsuleMode
     }
 
     /** 缓存的屏蔽词正则表达式对象 */
@@ -116,13 +106,8 @@ data class BasicStyle(
         width = preferences.getFloat("lyric_style_base_width", Defaults.WIDTH)
         widthInLand =
             preferences.getFloat("lyric_style_base_width_in_landscape", Defaults.WIDTH_LAND)
-        widthInColorOSCapsuleMode = preferences.getFloat(
-            "lyric_style_base_width_in_coloros_capsule_mode",
-            Defaults.WIDTH_IN_COLOROS_CAPSULE_MODE
-        )
-        widthInColorOSCapsuleModeLand = preferences.getFloat(
-            "lyric_style_base_width_in_coloros_capsule_mode_in_landscape",
-            Defaults.WIDTH_IN_COLOROS_CAPSULE_MODE_LAND
+        colorOsCapsuleGap = normalizeColorOsCapsuleGap(
+            preferences.getFloat(KEY_COLOR_OS_CAPSULE_GAP, Defaults.COLOR_OS_CAPSULE_GAP)
         )
 
         margins = json.safeDecode<RectF>(
@@ -206,11 +191,7 @@ data class BasicStyle(
         editor.putFloat("lyric_style_base_width", width)
         editor.putFloat("lyric_style_base_width_in_landscape", widthInLand)
 
-        editor.putFloat("lyric_style_base_width_in_coloros_capsule_mode", widthInColorOSCapsuleMode)
-        editor.putFloat(
-            "lyric_style_base_width_in_coloros_capsule_mode_in_landscape",
-            widthInColorOSCapsuleModeLand
-        )
+        editor.putFloat(KEY_COLOR_OS_CAPSULE_GAP, normalizeColorOsCapsuleGap(colorOsCapsuleGap))
 
         editor.putString("lyric_style_base_margins", margins.toJson())
         editor.putString("lyric_style_base_paddings", paddings.toJson())
@@ -237,8 +218,7 @@ data class BasicStyle(
         const val WIDTH: Float = 100f
         const val WIDTH_LAND: Float = 200f
 
-        const val WIDTH_IN_COLOROS_CAPSULE_MODE: Float = 70f
-        const val WIDTH_IN_COLOROS_CAPSULE_MODE_LAND: Float = 70f
+        const val COLOR_OS_CAPSULE_GAP: Float = 8f
 
         val MARGINS: RectF = RectF()
         val PADDINGS: RectF = RectF()
@@ -253,6 +233,13 @@ data class BasicStyle(
     }
 
     companion object {
+        const val KEY_COLOR_OS_CAPSULE_GAP: String = "lyric_style_base_coloros_capsule_gap"
+        const val MAX_COLOR_OS_CAPSULE_GAP: Int = 64
+
+        fun normalizeColorOsCapsuleGap(value: Float): Float =
+            if (value.isFinite()) value.coerceIn(0f, MAX_COLOR_OS_CAPSULE_GAP.toFloat())
+            else Defaults.COLOR_OS_CAPSULE_GAP
+
         const val INSERTION_ORDER_BEFORE: Int = 0
         const val INSERTION_ORDER_AFTER: Int = 1
 

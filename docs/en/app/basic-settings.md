@@ -21,10 +21,12 @@ Margin and padding values are ordered as left, top, right, bottom, in pixels.
 
 ## ColorOS Fluid Cloud
 
-On ColorOS / OPlus devices, Lyricon provides **Width in Fluid Cloud mode**. It limits the lyric view
-width separately when Fluid Cloud is active.
+While Fluid Cloud is visible, Lyricon adjusts the lyric container width to follow the visible pill,
+including changes while it grows or shrinks. Use **Gap between lyrics and Fluid Cloud** to set the
+spacing in dp (default: 8 dp). Changes apply while dragging, without restarting System UI or playback.
 
-If lyrics are squeezed or overlap icons in Fluid Cloud, adjust this width first.
+When the pill disappears, the normal portrait or landscape width applies again. If space runs out,
+try a smaller gap, hide the lyric logo, or choose another anchor.
 
 ## View Rules
 
@@ -63,25 +65,6 @@ It is useful for blocking:
 | Keyword regex list         | One regex per line; matching lyrics trigger the keyword hide timeout |
 
 A timeout value of `0` means never hide.
-
-## Gestures
-
-With **Enable lyrics gestures** turned on, you can swipe or tap the status bar lyrics to control
-playback.
-
-| Gesture    | Default action    | Available actions                                                    |
-|:-----------|:------------------|:---------------------------------------------------------------------|
-| Swipe left | Next track        | No action / Play-Pause / Previous track / Next track / Open control panel |
-| Swipe right| Previous track    | Same as above                                                        |
-| Tap        | Open control panel| Same as above                                                        |
-| Long press | Play / Pause      | Same as above                                                        |
-
-Slow horizontal dragging is recognized as a swipe, no flick velocity is required. With gestures
-disabled, tapping the lyrics still opens the control panel.
-
-Gestures come with touch feedback: a subtle shrink while pressed, the lyric content follows your
-finger when swiping and springs back, long press slightly enlarges it, and tap / long press / swipe
-can trigger haptic vibration when recognized (switch it off under "Gestures" if undesired).
 
 ## Tuning Recommendations
 

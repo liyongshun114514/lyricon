@@ -15,7 +15,6 @@ import io.github.proify.lyricon.statusbarlyric.logo.CoverLogoStrategy
 import io.github.proify.lyricon.subscriber.ActivePlayerListener
 import io.github.proify.lyricon.subscriber.ProviderInfo
 import io.github.proify.lyricon.xposed.logger.YLog
-import io.github.proify.lyricon.xposed.systemui.hook.OplusCapsuleHooker
 import io.github.proify.lyricon.xposed.systemui.lyric.StatusBarViewManager.MAIN_LOOPER
 import io.github.proify.lyricon.xposed.systemui.util.NotificationCoverHelper
 import java.io.File
@@ -23,12 +22,11 @@ import java.io.File
 /**
  * 歌词视图核心控制器 (Lyric View Controller)
  * * 负责接收播放器状态、歌曲信息及系统 UI 变更，并将数据分发至所有已注册的状态栏控制器。
- * 实现了 [ActivePlayerListener]、[OplusCapsuleHooker.CapsuleStateChangeListener] 等核心接口。
+ * 实现了 [ActivePlayerListener] 等核心接口。
  * * @author Tomakino
  * @since 2026
  */
 object LyricViewController : ActivePlayerListener,
-    OplusCapsuleHooker.CapsuleStateChangeListener,
     NotificationCoverHelper.OnCoverUpdateListener {
 
     private const val TAG = "LyricViewController"
@@ -79,7 +77,6 @@ object LyricViewController : ActivePlayerListener,
         if (DEBUG) YLog.debug(TAG, "Initializing LyricViewController...")
         // 注册数据总线、系统钩子及封面更新监听
         LyricDataHub.addListener(this)
-        OplusCapsuleHooker.registerListener(this)
         NotificationCoverHelper.registerListener(this)
     }
 
@@ -255,15 +252,6 @@ object LyricViewController : ActivePlayerListener,
                 YLog.error(TAG, "UI Update distribution error", e)
             }
         }
-    }
-
-    /**
-     * Oplus (ColorOS) 胶囊状态变更监听。
-     * 用于在系统胶囊出现时自动隐藏歌词，避免遮挡。
-     * @param isShowing 胶囊是否正在显示
-     */
-    override fun onColorOsCapsuleVisibilityChanged(isShowing: Boolean) {
-        updateAllControllers { lyricView.setOplusCapsuleVisibility(isShowing) }
     }
 
     /**

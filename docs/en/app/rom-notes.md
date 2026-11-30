@@ -26,10 +26,10 @@ Lyricon provides extra settings for OPlus devices:
 
 | Setting                       | Description                                         |
 |:------------------------------|:----------------------------------------------------|
-| Width in Fluid Cloud mode     | Controls lyric width separately in Fluid Cloud mode |
+| Gap between lyrics and Fluid Cloud | Adjusts the live spacing between the lyrics and the pill |
 | Hide logo in Fluid Cloud mode | Hides the lyric logo while Fluid Cloud is active    |
 
-If Fluid Cloud leaves too little status bar space, reduce the Fluid Cloud width or hide the logo.
+If Fluid Cloud leaves too little status bar space, try a smaller gap or hide the lyric logo.
 
 ## MIUI / HyperOS
 

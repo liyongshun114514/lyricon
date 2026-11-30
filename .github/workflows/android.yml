@@ -1,6 +1,11 @@
 name: Android CI
 
 on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
   workflow_dispatch:
     inputs:
       build_type:
@@ -11,6 +16,12 @@ on:
         options:
           - debug
           - release
+
+permissions:
+  contents: read
+
+env:
+  BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
 
 jobs:
   build:
@@ -27,55 +38,37 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      - name: 删除 Gradle 守护进程 JDK 配置
+      - name: 准备 Gradle 与 SDK
         run: |
-          echo "检查并删除 Gradle 守护进程 JDK 配置..."
-          if [ -f "gradle/gradle-daemon-jvm.properties" ]; then
-            echo "找到配置文件, 正在删除..."
-            rm -f gradle/gradle-daemon-jvm.properties
-            echo "✅ 已删除 Gradle 守护进程 JDK 配置"
-          else
-            echo "✅ 没有找到配置文件, 无需删除"
-          fi
+          rm -f gradle/gradle-daemon-jvm.properties
+          chmod +x gradlew
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
 
-      - name: 授予 Gradle 执行权限
-        run: chmod +x gradlew
-
-      - name: 修正 Gradle 配置文件
-        run: |
-          echo "正在修正 gradle.properties..."
-          if [ -f "gradle.properties" ]; then
-            sed -i 's/-XX:+CMSClassUnloadingEnabled//g' gradle.properties
-            sed -i 's/-Xmx8g/-Xmx4g/g' gradle.properties
-            sed -i 's/-XX:MaxMetaspaceSize=2g/-XX:MaxMetaspaceSize=1g/g' gradle.properties
-            echo "✅ 修正完成"
-          fi
-
-      - name: 缓存 Gradle 依赖
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
-      - name: 解码签名密钥
-        #if: github.event.inputs.build_type == 'release'
-        run: |
-          echo "${{ secrets.SIGNING_KEY }}" | base64 -d > release.jks
-          echo "密钥已保存到 release.jks"
-
-      - name: 构建 ${{ github.event.inputs.build_type }} APK
-        run: |
-          if [ "${{ github.event.inputs.build_type }}" == "debug" ]; then
-            ./gradlew :lyricon:assembleDebug
-          else
-            ./gradlew :lyricon:assembleRelease
-          fi
+      - name: 解码发布签名密钥
+        if: inputs.build_type == 'release'
         env:
-          RELEASE_STORE_FILE: ../release.jks
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo '::error::Release builds require the SIGNING_KEY secret.'
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/lyricon-release.jks"
+          echo "RELEASE_STORE_FILE=$RUNNER_TEMP/lyricon-release.jks" >> "$GITHUB_ENV"
+
+      - name: 测试流体云宽度计算
+        run: ./gradlew :xposed:testDebugUnitTest --tests '*CapsuleLyricWidthTest' --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
+
+      - name: 构建 APK
+        run: |
+          case "$BUILD_TYPE" in
+            debug) task=assembleDebug ;;
+            release) task=assembleRelease ;;
+            *) exit 1 ;;
+          esac
+          ./gradlew ":lyricon:$task" --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
+        env:
           RELEASE_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -83,29 +76,30 @@ jobs:
       - name: 上传 APK 文件
         uses: actions/upload-artifact@v4
         with:
-          name: lyricon-${{ github.event.inputs.build_type }}-apk
-          path: lyricon/build/outputs/apk/${{ github.event.inputs.build_type }}/lyricon-*${{ github.event.inputs.build_type }}.apk
-          if-no-files-found: warn
+          name: lyricon-${{ env.BUILD_TYPE }}-apk
+          path: lyricon/build/outputs/apk/${{ env.BUILD_TYPE }}/**/*.apk
+          if-no-files-found: error
 
-      - name: 清理敏感文件
-        if: github.event.inputs.build_type == 'release'
-        run: |
-          rm -f release.jks
-          echo "已清理敏感文件"
+      - name: 清理发布签名密钥
+        if: always() && inputs.build_type == 'release'
+        run: rm -f "$RUNNER_TEMP/lyricon-release.jks"
 
   summary:
     runs-on: ubuntu-latest
     needs: build
     if: always()
+    env:
+      BUILD_RESULT: ${{ needs.build.result }}
 
     steps:
       - name: 构建结果摘要
         run: |
-          echo "## 构建完成 ✅" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **分支**: ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **提交**: ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **构建类型**: ${{ github.event.inputs.build_type }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **构建编号**: ${{ github.run_number }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "APK 文件已上传到 Artifacts，可在 Actions 页面下载。" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Android 构建：$BUILD_RESULT"
+            echo "- 分支：$GITHUB_REF_NAME"
+            echo "- 提交：$GITHUB_SHA"
+            echo "- 构建类型：$BUILD_TYPE"
+            if [ "$BUILD_RESULT" = success ]; then
+              echo 'APK 已上传至 Artifacts。'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

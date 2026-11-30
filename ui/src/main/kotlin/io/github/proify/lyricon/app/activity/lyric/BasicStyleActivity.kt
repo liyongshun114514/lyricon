@@ -26,12 +26,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.proify.lyricon.app.R
-import io.github.proify.lyricon.app.bridge.AppBridge.LyricControlPanelPrefs
-import io.github.proify.lyricon.app.bridge.AppBridge.LyricGesturePrefs
 import io.github.proify.lyricon.app.compose.AppToolBarListContainer
 import io.github.proify.lyricon.app.compose.IconActions
 import io.github.proify.lyricon.app.compose.preference.DoubleInputPreference
-import io.github.proify.lyricon.app.compose.preference.IntInputPreference
 import io.github.proify.lyricon.app.compose.preference.LongInputPreference
 import io.github.proify.lyricon.app.compose.preference.PreferenceValueDisplay
 import io.github.proify.lyricon.app.compose.preference.RectInputPreference
@@ -225,28 +222,7 @@ class BasicLyricStyleActivity : AbstractLyricActivity() {
                             IconActions(painterResource(R.drawable.ic_width_normal))
                         },
                     )
-                    if (Utils.isOPlus) {
-                        DoubleInputPreference(
-                            preferences = preferences,
-                            key = "lyric_style_base_width_in_coloros_capsule_mode",
-                            title = stringResource(R.string.item_base_width_color_os_capsule),
-                            dialogSummary = stringResource(R.string.dialog_summary_base_width_color_os_capsule),
-                            range = 0.0..8000.0,
-                            startAction = {
-                                IconActions(painterResource(R.drawable.ic_width_normal))
-                            },
-                        )
-                        DoubleInputPreference(
-                            preferences = preferences,
-                            key = "lyric_style_base_width_in_coloros_capsule_mode_in_landscape",
-                            title = stringResource(R.string.item_base_width_color_os_capsule_in_landscape),
-                            dialogSummary = stringResource(R.string.dialog_summary_base_width_color_os_capsule_in_landscape),
-                            range = 0.0..8000.0,
-                            startAction = {
-                                IconActions(painterResource(R.drawable.ic_width_normal))
-                            },
-                        )
-                    }
+                    if (Utils.isOPlus) ColorOsCapsuleGapPreference(preferences)
 
                     ArrowPreference(
                         startAction = {
@@ -310,178 +286,10 @@ class BasicLyricStyleActivity : AbstractLyricActivity() {
                 }
             }
 
-            item(key = "gesture") {
-                SmallTitle(
-                    text = stringResource(R.string.section_gesture),
-                    insideMargin = PaddingValues(
-                        start = 26.dp,
-                        top = 16.dp,
-                        end = 26.dp,
-                        bottom = 10.dp
-                    )
-                )
-                Card(
-                    modifier = Modifier
-                        .padding(start = 16.dp, top = 0.dp, end = 16.dp)
-                        .fillMaxWidth(),
-                ) {
-
-                    var gestureEnabled by rememberBooleanPreference(
-                        preferences,
-                        LyricGesturePrefs.KEY_ENABLED,
-                        LyricGesturePrefs.DEFAULT_ENABLED
-                    )
-                    SwitchPreference(
-                        checked = gestureEnabled,
-                        onCheckedChange = { gestureEnabled = it },
-                        startAction = {
-                            IconActions(painterResource(R.drawable.ic_music_note))
-                        },
-                        title = stringResource(R.string.item_gesture_enable),
-                        summary = stringResource(R.string.item_gesture_summary),
-                    )
-
-                    var gestureHapticEnabled by rememberBooleanPreference(
-                        preferences,
-                        LyricGesturePrefs.KEY_HAPTIC,
-                        LyricGesturePrefs.DEFAULT_HAPTIC
-                    )
-                    SwitchPreference(
-                        checked = gestureHapticEnabled,
-                        onCheckedChange = { gestureHapticEnabled = it },
-                        startAction = {
-                            IconActions(painterResource(R.drawable.mobile_vibrate_fill1_24px))
-                        },
-                        title = stringResource(R.string.item_gesture_haptic),
-                        summary = stringResource(R.string.item_gesture_haptic_summary),
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_SWIPE_LEFT,
-                        default = LyricGesturePrefs.DEFAULT_SWIPE_LEFT,
-                        title = stringResource(R.string.item_gesture_swipe_left),
-                        iconRes = R.drawable.ic_gesture_swipe_left
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_SWIPE_RIGHT,
-                        default = LyricGesturePrefs.DEFAULT_SWIPE_RIGHT,
-                        title = stringResource(R.string.item_gesture_swipe_right),
-                        iconRes = R.drawable.ic_gesture_swipe_right
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_TAP,
-                        default = LyricGesturePrefs.DEFAULT_TAP,
-                        title = stringResource(R.string.item_gesture_tap),
-                        iconRes = R.drawable.ic_gesture_tap
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_LONG_PRESS,
-                        default = LyricGesturePrefs.DEFAULT_LONG_PRESS,
-                        title = stringResource(R.string.item_gesture_long_press),
-                        iconRes = R.drawable.ic_gesture_long_press
-                    )
-                }
-            }
-
-            item(key = "control_panel") {
-                SmallTitle(
-                    text = stringResource(R.string.section_control_panel),
-                    insideMargin = PaddingValues(
-                        start = 26.dp,
-                        top = 16.dp,
-                        end = 26.dp,
-                        bottom = 10.dp
-                    )
-                )
-                Card(
-                    modifier = Modifier
-                        .padding(start = 16.dp, top = 0.dp, end = 16.dp)
-                        .fillMaxWidth(),
-                ) {
-                    IntInputPreference(
-                        preferences = preferences,
-                        key = LyricControlPanelPrefs.KEY_BLUR_RADIUS,
-                        title = stringResource(R.string.item_control_blur_radius),
-                        defaultValue = LyricControlPanelPrefs.DEFAULT_BLUR_RADIUS_PX,
-                        range = 0..LyricControlPanelPrefs.MAX_BLUR_RADIUS_PX,
-                        dialogSummary = stringResource(R.string.dialog_summary_control_blur_radius),
-                        summary = { value -> value?.let { "${it} px" } },
-                        startAction = {
-                            IconActions(painterResource(R.drawable.ic_gradient))
-                        },
-                        label = "px",
-                    )
-                    IntInputPreference(
-                        preferences = preferences,
-                        key = LyricControlPanelPrefs.KEY_OVERLAY_ALPHA,
-                        title = stringResource(R.string.item_control_overlay_alpha),
-                        defaultValue = LyricControlPanelPrefs.DEFAULT_OVERLAY_ALPHA_PERCENT,
-                        range = 0..100,
-                        dialogSummary = stringResource(R.string.dialog_summary_control_overlay_alpha),
-                        summary = { value -> value?.let { "${it}%" } },
-                        startAction = {
-                            IconActions(painterResource(R.drawable.percent_24px))
-                        },
-                        label = "%",
-                    )
-                }
-            }
-
             item("bottom_spacer") {
                 Spacer(Modifier.height(16.dp))
             }
         }
-    }
-
-    /**
-     * 手势动作选择器：一个手势对应一个 [OverlaySpinnerPreference]，
-     * 可选项为 [LyricGesturePrefs.ACTION_NONE] 等动作常量
-     */
-    @Composable
-    private fun GestureActionSpinner(
-        key: String,
-        default: Int,
-        title: String,
-        iconRes: Int
-    ) {
-        val optionActions = listOf(
-            LyricGesturePrefs.ACTION_NONE,
-            LyricGesturePrefs.ACTION_TOGGLE_PLAY,
-            LyricGesturePrefs.ACTION_PREVIOUS,
-            LyricGesturePrefs.ACTION_NEXT,
-            LyricGesturePrefs.ACTION_OPEN_CONTROL
-        )
-
-        val optionItems = listOf(
-            DropdownItem(title = stringResource(R.string.option_gesture_none)),
-            DropdownItem(title = stringResource(R.string.option_gesture_toggle_play)),
-            DropdownItem(title = stringResource(R.string.option_gesture_previous)),
-            DropdownItem(title = stringResource(R.string.option_gesture_next)),
-            DropdownItem(title = stringResource(R.string.option_gesture_open_control)),
-        )
-
-        val current = preferences.getInt(key, default)
-        val selectedIndex = remember(current) {
-            mutableIntStateOf(optionActions.indexOf(current).coerceAtLeast(0))
-        }
-
-        OverlaySpinnerPreference(
-            startAction = {
-                IconActions(painterResource(iconRes))
-            },
-            title = title,
-            items = optionItems,
-            selectedIndex = selectedIndex.intValue,
-            onSelectedIndexChange = {
-                selectedIndex.intValue = it
-                preferences.editCommit {
-                    putInt(key, optionActions[it])
-                }
-            }
-        )
     }
 
     @Composable
